@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Professional House Bill Generator</title>
+<style>
+body{font-family:Arial;background:#f3f6fb;margin:20px}
+.box{max-width:1000px;margin:auto;background:#fff;padding:20px;border-radius:10px;box-shadow:0 2px 8px #bbb}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}
+input{width:100%;padding:7px}
+table{width:100%;border-collapse:collapse;margin-top:20px}
+th,td{border:1px solid #999;padding:8px}
+th{background:#0d6efd;color:#fff}
+.total{font-weight:bold;background:#fff3cd}
+button{padding:10px 15px;margin:8px 8px 8px 0;cursor:pointer}
+.save-box{margin-top:15px;padding:14px;background:#eef4ff;border-radius:8px}
+.save-box label{display:inline-flex;align-items:center;gap:6px;font-weight:bold}
+.save-box input[type=checkbox]{width:auto}
+#saveStatus{color:#198754;font-size:13px;font-weight:bold;margin-left:8px}
+.hist-box{margin-top:22px}
+.hist-box h3{margin-bottom:6px}
+.badge{padding:3px 10px;border-radius:20px;font-size:12px;font-weight:bold}
+.badge.paid{background:#d1f7e0;color:#0a7a3d}
+.badge.due{background:#fde2e2;color:#b02020}
+.del-btn{background:#dc3545;color:#fff;border:none;padding:5px 10px;border-radius:5px;font-size:12px;cursor:pointer}
+.hint{font-size:12px;color:#555;margin-top:4px}
+@media print{button,.no-print{display:none}.box{box-shadow:none}}
+</style>
+</head>
+<body>
+<div class="box">
+<h2 style="text-align:center">HOUSE RENT & UTILITY BILL</h2>
+<p><b>Bill No:</b> <span id="billNo"></span> |
+<b>Date:</b> <span id="billDate"></span></p>
+
+<div class="grid no-print">
+<div><label>Tenant</label><input id="tenant"></div>
+<div><label>Month</label><input type="month" id="month"></div>
+<div><label>House Rent</label><input type="number" id="rent" value="0"></div>
+
+<div><label>Light Previous</label><input type="number" id="lp" value="0"></div>
+<div><label>Light Current</label><input type="number" id="lc" value="0"></div>
+<div><label>Light Rate/Unit</label><input type="number" id="lr" value="0"></div>
+
+<div><label>Water Previous</label><input type="number" id="wp" value="0"></div>
+<div><label>Water Current</label><input type="number" id="wc" value="0"></div>
+<div><label>Water Rate/Unit</label><input type="number" id="wr" value="0"></div>
+<div><label>Water Split</label><input type="number" id="ws" value="1"></div>
+
+<div><label>Other Charges</label><input type="number" id="other" value="0"></div>
+<div><label>Previous Due</label><input type="number" id="due" value="0"></div>
+<div><label>Advance Paid</label><input type="number" id="adv" value="0"></div>
+</div>
+<p class="hint no-print" id="autofillNote"></p>
+
+<table>
+<tr><th>Item</th><th>Details (Print me bhi dikhega)</th><th>Amount</th></tr>
+<tr>
+<td>House Rent</td>
+<td>Monthly Fixed Rent</td>
+<td id="rentAmt"></td>
+</tr>
+
+<tr>
+<td>Electricity Bill</td>
+<td>
+Previous Reading : <span id="plp"></span><br>
+Current Reading : <span id="plc"></span><br>
+Units Consumed : <b><span id="units"></span> Unit</b><br>
+Rate : ₹<span id="rate"></span> / Unit
+</td>
+<td id="eleAmt"></td>
+</tr>
+
+<tr>
+<td>Water Bill</td>
+<td>
+Previous Reading : <span id="pwp"></span><br>
+Current Reading : <span id="pwc"></span><br>
+Units Consumed : <b><span id="wunits"></span> Unit</b><br>
+Rate : ₹<span id="wrate"></span> / Unit<br>
+Split : <span id="split"></span>
+</td>
+<td id="waterAmt"></td>
+</tr>
+
+<tr><td>Other Charges</td><td>-</td><td id="otherAmt"></td></tr>
+<tr><td>Previous Due</td><td>-</td><td id="dueAmt"></td></tr>
+<tr><td>Advance Paid (-)</td><td>-</td><td id="advAmt"></td></tr>
+<tr class="total"><td colspan="2">Grand Total</td><td id="grand"></td></tr>
+</table>
+
+<br>
+<button onclick="calc()">Calculate</button>
+<button onclick="window.print()">Print / Save PDF</button>
+
+<div class="save-box no-print">
+  <label><input type="checkbox" id="paidCheck"> Payment received for this month</label>
+  <button onclick="saveMonth()">💾 Save This Month's Bill</button>
+  <span id="saveStatus"></span>
+  <p class="hint">Save karne ke baad, agle mahine jab month badloge to current reading + due (agar payment tick nahi ki thi) apne aap agle mahine ki "Previous" field me aa jayega.</p>
+</div>
+
+<div class="hist-box no-print">
+  <h3>📋 Bill History</h3>
+  <table id="historyTable">
+    <tr><th>Month</th><th>Tenant</th><th>Total</th><th>Status</th><th>Action</th></tr>
+  </table>
+  <button onclick="clearHistory()" style="background:#6c757d;color:#fff;font-size:12px;">Clear All History</button>
+</div>
+
+</div>
+
+<script>
+const STORAGE_KEY = 'houseBillHistory';
+
+function money(x){return "₹"+Number(x).toLocaleString("en-IN",{minimumFractionDigits:2});}
+
+function loadHistory(){
+  try{ return JSON.parse(localStorage.getItem(STORAGE_KEY)) || {}; }
+  catch(e){ return {}; }
+}
+function saveHistory(hist){
+  try{ localStorage.setItem(STORAGE_KEY, JSON.stringify(hist)); }
+  catch(e){ alert('Save failed — storage full ya blocked hai.'); }
+}
+
+function prevMonthKey(key){
+  if(!key) return null;
+  const [y,m] = key.split('-').map(Number);
+  const d = new Date(y, m-2, 1); // m is 1-indexed, JS month is 0-indexed; -1 for prev month
+  const py = d.getFullYear();
+  const pm = String(d.getMonth()+1).padStart(2,'0');
+  return `${py}-${pm}`;
+}
+function monthLabel(key){
+  if(!key) return '';
+  const [y,m] = key.split('-').map(Number);
+  const d = new Date(y, m-1, 1);
+  return d.toLocaleDateString('en-GB', {month:'long', year:'numeric'});
+}
+
+function autofillFromPrevious(){
+  const key = document.getElementById('month').value;
+  const note = document.getElementById('autofillNote');
+  note.textContent = '';
+  if(!key) return;
+  const hist = loadHistory();
+  const pkey = prevMonthKey(key);
+  const prev = hist[pkey];
+  if(prev){
+    document.getElementById('lp').value = prev.lc;
+    document.getElementById('wp').value = prev.wc;
+    document.getElementById('due').value = prev.paid ? 0 : prev.total;
+    if(!document.getElementById('tenant').value) document.getElementById('tenant').value = prev.tenant || '';
+    note.textContent = `↺ ${monthLabel(pkey)} ke record se auto-fill hua (Previous readings + ${prev.paid ? 'Due = 0 (pichla paid tha)' : 'pending due carry-forward'}).`;
+  }
+  // reflect existing entry for this month itself, if already saved
+  const thisEntry = hist[key];
+  document.getElementById('paidCheck').checked = thisEntry ? !!thisEntry.paid : false;
+  calc();
+}
+
+function gatherValues(){
+  return {
+    tenant: document.getElementById('tenant').value,
+    rent: +document.getElementById('rent').value || 0,
+    lp: +document.getElementById('lp').value || 0,
+    lc: +document.getElementById('lc').value || 0,
+    lr: +document.getElementById('lr').value || 0,
+    wp: +document.getElementById('wp').value || 0,
+    wc: +document.getElementById('wc').value || 0,
+    wr: +document.getElementById('wr').value || 0,
+    ws: Math.max(+document.getElementById('ws').value || 1, 1),
+    other: +document.getElementById('other').value || 0,
+    due: +document.getElementById('due').value || 0,
+    adv: +document.getElementById('adv').value || 0
+  };
+}
+
+function calc(){
+  const v = gatherValues();
+  if(v.lc < v.lp){ alert("Current light reading cannot be less."); return; }
+  if(v.wc < v.wp){ alert("Current water reading cannot be less."); return; }
+
+  const lunits = v.lc - v.lp;
+  const lamt = lunits * v.lr;
+  const wunits = v.wc - v.wp;
+  const wamt = (wunits * v.wr) / v.ws;
+  const total = v.rent + lamt + wamt + v.other + v.due - v.adv;
+
+  plp.textContent=v.lp; plc.textContent=v.lc; units.textContent=lunits; rate.textContent=v.lr;
+  pwp.textContent=v.wp; pwc.textContent=v.wc; wunits.textContent=wunits; wrate.textContent=v.wr; split.textContent="1/"+v.ws;
+
+  rentAmt.textContent=money(v.rent);
+  eleAmt.textContent=money(lamt);
+  waterAmt.textContent=money(wamt);
+  otherAmt.textContent=money(v.other);
+  dueAmt.textContent=money(v.due);
+  advAmt.textContent="-"+money(v.adv);
+  grand.textContent=money(total);
+
+  return total;
+}
+
+function saveMonth(){
+  const key = document.getElementById('month').value;
+  if(!key){ alert('Pehle Month select karo.'); return; }
+  const total = calc();
+  const v = gatherValues();
+  const hist = loadHistory();
+  hist[key] = {
+    ...v,
+    total: total,
+    paid: document.getElementById('paidCheck').checked,
+    savedAt: new Date().toISOString()
+  };
+  saveHistory(hist);
+  renderHistory();
+  const status = document.getElementById('saveStatus');
+  status.textContent = `✓ ${monthLabel(key)} ka bill save ho gaya`;
+  setTimeout(()=>{ status.textContent=''; }, 3000);
+}
+
+function deleteMonth(key){
+  if(!confirm(`${monthLabel(key)} ka record delete karein?`)) return;
+  const hist = loadHistory();
+  delete hist[key];
+  saveHistory(hist);
+  renderHistory();
+}
+
+function clearHistory(){
+  if(!confirm('Poora bill history delete ho jayega. Sure?')) return;
+  saveHistory({});
+  renderHistory();
+}
+
+function renderHistory(){
+  const hist = loadHistory();
+  const keys = Object.keys(hist).sort();
+  const table = document.getElementById('historyTable');
+  table.innerHTML = '<tr><th>Month</th><th>Tenant</th><th>Total</th><th>Status</th><th>Action</th></tr>';
+  if(keys.length === 0){
+    table.innerHTML += '<tr><td colspan="5" style="text-align:center;color:#888">Abhi koi saved bill nahi hai</td></tr>';
+    return;
+  }
+  keys.slice().reverse().forEach(k=>{
+    const e = hist[k];
+    const row = document.createElement('tr');
+    row.innerHTML = `
+      <td>${monthLabel(k)}</td>
+      <td>${e.tenant || '-'}</td>
+      <td>${money(e.total)}</td>
+      <td><span class="badge ${e.paid?'paid':'due'}">${e.paid ? 'Paid' : 'Due'}</span></td>
+      <td><button class="del-btn" onclick="deleteMonth('${k}')">Delete</button></td>
+    `;
+    table.appendChild(row);
+  });
+}
+
+billNo.textContent="BILL-"+Date.now();
+billDate.textContent=new Date().toLocaleDateString("en-GB");
+
+document.querySelectorAll("input").forEach(i=>{ if(i.id!=='month') i.oninput=calc; });
+document.getElementById('month').addEventListener('change', autofillFromPrevious);
+
+// default month = current month if empty
+if(!document.getElementById('month').value){
+  const now = new Date();
+  document.getElementById('month').value = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}`;
+}
+
+autofillFromPrevious();
+renderHistory();
+</script>
+</body>
+</html>
